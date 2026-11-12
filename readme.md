@@ -334,3 +334,7 @@ This project is available under the Apache 2.0 License.
 - The SRU and OAI-PMH protocols for library interoperability
 - The IxTheo project at University Library Tübingen for specialized theological bibliographic data
 - Zotero for reference management
+
+## Trademarks and affiliation
+
+This project is independent and is not affiliated with, endorsed by or sponsored by the Corporation for Digital Scholarship or the Zotero project. Zotero is a trademark of the Corporation for Digital Scholarship. Other product names are trademarks of their respective owners.
