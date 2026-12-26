@@ -338,3 +338,15 @@ This project is available under the Apache 2.0 License.
 ## Trademarks and affiliation
 
 This project is independent and is not affiliated with, endorsed by or sponsored by the Corporation for Digital Scholarship or the Zotero project. Zotero is a trademark of the Corporation for Digital Scholarship. Other product names are trademarks of their respective owners.
+
+## Identifier lookup and Zotero 11
+
+Run `python identifier_resolver.py PMC5334499` to resolve a PubMed Central
+record. A bare numeric PMID uses PubMed. These databases assign identifiers
+independently. The resolver also accepts DOI, ISBN and URL input.
+
+For a headless import test with [CrispZotLib](https://github.com/CrispStrobe/CrispZotLib),
+save normalized records with `--format json --output books.json` and pass that
+file to its `scripts/zotero-cli.py import books.json` command. It writes through
+Zotero's item API in a temporary library and prints Zotero JSON. The temporary
+library is deleted on exit. Use the regular plugin for persistent imports.
