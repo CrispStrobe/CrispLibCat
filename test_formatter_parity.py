@@ -41,14 +41,14 @@ def test_goldens_cover_every_fixture_record():
 
 
 @pytest.mark.parametrize(
-    "record,expected", zip(RECORDS, BIBTEX_ENTRIES), ids=[r.id for r in RECORDS]
+    "record,expected", list(zip(RECORDS, BIBTEX_ENTRIES)), ids=[r.id for r in RECORDS]
 )
 def test_bibtex_matches_golden(record, expected):
     assert bibtex_from_record(record) == expected
 
 
 @pytest.mark.parametrize(
-    "record,expected", zip(RECORDS, RIS_ENTRIES), ids=[r.id for r in RECORDS]
+    "record,expected", list(zip(RECORDS, RIS_ENTRIES)), ids=[r.id for r in RECORDS]
 )
 def test_ris_matches_golden(record, expected):
     assert format_record_ris(record) == expected

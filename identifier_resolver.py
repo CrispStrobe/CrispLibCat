@@ -1,5 +1,5 @@
 """
-identifier_resolver.py — Resolve bibliographic identifiers (DOI, PMID, ISBN, URL)
+identifier_resolver.py — Resolve bibliographic identifiers (DOI, PMID, PMCID, ISBN, URL)
 to normalized metadata dicts. Pure-stdlib + `requests`; no heavy deps.
 
 This adds the one capability CrispLib previously lacked compared to citer:
@@ -38,9 +38,9 @@ from urllib.parse import quote as _url_quote
 
 import requests
 
-USER_AGENT = "CrispLib-IdentifierResolver/1.0 (+https://github.com/CrispStrobe/CrispLib)"
+USER_AGENT = "CrispLibCat-IdentifierResolver/1.0 (+https://github.com/CrispStrobe/CrispLibCat)"
 
-_DOI_RE = re.compile(r"\b(10\.\d{4,9}/[-._;()/:A-Z0-9]+)\b", re.IGNORECASE)
+_DOI_RE = re.compile(r"""\b(10\.\d{4,9}/[^\s"']+)""", re.IGNORECASE)
 _ISBN_RE = re.compile(r"\b(?:97[89][- ]?)?(?:\d[- ]?){9}[\dxX]\b")
 _PMID_RE = re.compile(r"^\d{1,9}$")
 _URL_RE = re.compile(r"^https?://", re.IGNORECASE)
@@ -81,9 +81,19 @@ def detect_identifier_type(identifier: str) -> Optional[str]:
 def resolve_doi(doi: str, timeout: int = 15) -> dict:
     """Fetch CSL-JSON metadata for a DOI from doi.org / Crossref."""
     m = _DOI_RE.search(doi)
-    doi_clean = m.group(1) if m else doi.strip().lstrip("doi:").strip().lstrip("/")
+    if not m:
+        raise ValueError(f"Invalid DOI: {doi!r}")
+    doi_clean = m.group(1).rstrip(".,;:")
+    while doi_clean.endswith((")", "]")):
+        closer = doi_clean[-1]
+        opener = "(" if closer == ")" else "["
+        if doi_clean.count(closer) <= doi_clean.count(opener):
+            break
+        doi_clean = doi_clean[:-1].rstrip(".,;:")
+    if doi_clean.endswith("/"):
+        raise ValueError(f"Invalid DOI: {doi!r}")
     r = requests.get(
-        f"https://doi.org/{doi_clean}",
+        f"https://doi.org/{_url_quote(doi_clean, safe='/')}",
         headers={
             "Accept": "application/vnd.citationstyles.csl+json",
             "User-Agent": USER_AGENT,
@@ -98,13 +108,16 @@ def resolve_doi(doi: str, timeout: int = 15) -> dict:
     for a in j.get("author", []) or []:
         fam = a.get("family", "")
         giv = a.get("given", "")
-        if fam or giv:
+        if not fam and not giv and a.get("literal"):
+            authors.append(a["literal"])
+        elif fam or giv:
             authors.append(f"{fam}, {giv}".strip(", "))
 
     year = ""
     for k in ("issued", "published-print", "published-online", "published"):
-        if k in j and j[k].get("date-parts"):
-            year = str(j[k]["date-parts"][0][0])
+        parts = (j.get(k) or {}).get("date-parts")
+        if parts and parts[0] and parts[0][0]:
+            year = str(parts[0][0])
             break
 
     return {
@@ -131,18 +144,32 @@ def resolve_doi(doi: str, timeout: int = 15) -> dict:
 
 def resolve_pmid(pmid: str, timeout: int = 15) -> dict:
     """Fetch metadata for a PubMed ID via NCBI esummary."""
-    pid = re.sub(r"\D", "", pmid)
+    return _resolve_ncbi(pmid, "pubmed", timeout)
+
+
+def resolve_pmcid(pmcid: str, timeout: int = 15) -> dict:
+    """PubMed Central IDs use a separate number space from PubMed."""
+    return _resolve_ncbi(pmcid, "pmc", timeout)
+
+
+def _resolve_ncbi(identifier: str, database: str, timeout: int) -> dict:
+    pmc = database == "pmc"
+    prefix = r"(?:PMCID[:\s]*)?(?:PMC)?" if pmc else r"(?:PMID[:\s]*)?"
+    match = re.fullmatch(prefix + r"([0-9]+)", identifier.strip(), re.IGNORECASE)
+    if not match:
+        raise ValueError(f"Invalid {database} ID: {identifier!r}")
+    pid = match.group(1)
     r = requests.get(
         "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi",
-        params={"db": "pubmed", "id": pid, "retmode": "json"},
+        params={"db": database, "id": pid, "retmode": "json"},
         headers={"User-Agent": USER_AGENT},
         timeout=timeout,
     )
     r.raise_for_status()
     j = r.json()
     result = (j.get("result") or {}).get(pid) or {}
-    if not result:
-        raise ValueError(f"PMID {pid} not found")
+    if not result or result.get("error"):
+        raise ValueError(f"{database} {pid} not found")
 
     authors = [a.get("name", "") for a in result.get("authors", []) if a.get("name")]
     pubdate = result.get("pubdate", "")
@@ -165,8 +192,8 @@ def resolve_pmid(pmid: str, timeout: int = 15) -> dict:
         "issue": result.get("issue", ""),
         "pages": result.get("pages", ""),
         "doi": doi,
-        "pmid": pid,
-        "url": f"https://pubmed.ncbi.nlm.nih.gov/{pid}/",
+        **({"pmcid": f"PMC{pid}", "url": f"https://pmc.ncbi.nlm.nih.gov/articles/PMC{pid}/"}
+           if pmc else {"pmid": pid, "url": f"https://pubmed.ncbi.nlm.nih.gov/{pid}/"}),
         "raw": result,
     }
 
@@ -266,8 +293,8 @@ def resolve_identifier(identifier: str, id_type: Optional[str] = None, timeout: 
     Resolve any supported identifier to a normalized metadata dict.
 
     Args:
-        identifier: DOI, PMID, ISBN, or URL.
-        id_type: Optional explicit hint ("doi" | "pmid" | "isbn" | "url").
+        identifier: DOI, PMID, PMCID, ISBN, or URL.
+        id_type: Optional explicit hint ("doi" | "pmid" | "pmcid" | "isbn" | "url").
                  If omitted, type is auto-detected.
         timeout: HTTP timeout in seconds.
 
@@ -279,13 +306,15 @@ def resolve_identifier(identifier: str, id_type: Optional[str] = None, timeout: 
         return resolve_doi(identifier, timeout=timeout)
     if t == "pmid":
         return resolve_pmid(identifier, timeout=timeout)
+    if t == "pmcid":
+        return resolve_pmcid(identifier, timeout=timeout)
     if t == "isbn":
         return resolve_isbn(identifier, timeout=timeout)
     if t == "url":
         return resolve_url(identifier, timeout=timeout)
     raise ValueError(
         f"Unrecognized identifier: {identifier!r}. "
-        "Pass id_type=doi|pmid|isbn|url to override detection."
+        "Pass id_type=doi|pmid|pmcid|isbn|url to override detection."
     )
 
 
@@ -294,7 +323,7 @@ if __name__ == "__main__":
     import sys
 
     if len(sys.argv) < 2:
-        print("Usage: python identifier_resolver.py <doi|pmid|isbn|url> [type]")
+        print("Usage: python identifier_resolver.py <doi|pmid|pmcid|isbn|url> [type]")
         sys.exit(1)
     ident = sys.argv[1]
     typ = sys.argv[2] if len(sys.argv) > 2 else None
